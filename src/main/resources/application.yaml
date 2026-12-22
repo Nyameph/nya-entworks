@@ -1,0 +1,45 @@
+spring:
+  application:
+    name: nya-entworks
+  config:
+    import:
+      - optional:file:./config/application-secret.yaml
+      - optional:file:./config/nya-entworks.yaml
+  web:
+    resources:
+      static-locations: file:src/main/resources/static/,classpath:/static/
+      cache:
+        cachecontrol:
+          no-store: true
+  main:
+    headless: false
+  datasource:
+    driver-class-name: org.sqlite.JDBC
+    url: jdbc:sqlite:./data/nya_entworks.sqlite
+    username: ""
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/nya_entworks.sqlite.sql
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+  global-config:
+    banner: false
+    db-config:
+      id-type: input
+  mapper-locations: classpath*:mapper/**/*.xml
+
+server:
+  address: 127.0.0.1
+  port: 50721
+
+logging:
+  level:
+    com.baomidou.mybatisplus: warn
+    org.mybatis: warn
+    org.apache.ibatis: warn
+    io.github.Nyameph.nyaentworks.song.mapper: warn

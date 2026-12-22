@@ -1,0 +1,13 @@
+# 打包态发布版使用：数据源为工作区内的 SQLite 文件。
+# 仓库根直接运行不需要这个 profile —— application.yaml 本身就是 SQLite 配置。
+
+spring:
+  datasource:
+    driver-class-name: org.sqlite.JDBC
+    url: jdbc:sqlite:./data/nya_entworks.sqlite
+    username: ""
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/nya_entworks.sqlite.sql

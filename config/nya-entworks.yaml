@@ -1,0 +1,16 @@
+# 呜啊娱乐工坊 —— 本机配置（覆盖层）。
+# 这个文件是仓库自带的默认配置，按本机情况修改后重启后端生效。
+# 路径留空是合法状态；填完要重启后端。
+
+nya-entworks:
+  song:
+    enabled: true
+    song-dir: ''
+    staging-dir: ''
+    template-dir: ''
+    only-original-dir: ''
+    original-retired-dir: ''
+  shout:
+    enabled: true
+    archived-dir: ''
+    staging-dir: ''
