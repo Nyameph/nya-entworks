@@ -701,6 +701,37 @@ public class LyricFillAlignerTest {
         assertEquals(1, result.lines().get(1).slots().size());
     }
 
+    /**
+     * `+` 是 SynthV 的音节分割符：与 `-` 同口径 —— 跟本轨前音、不进原词、不计字数；
+     * 点开填字时保留 `+` 作记号，空着还原成 DASH。
+     */
+    @Test
+    public void plusIsProlongationLikeDash() {
+        List<FillTrack> tracks = List.of(track(0,
+                note("甲", 16.0, 0.5), note("乙", 16.5, 0.3),
+                note("+", 18.0, 0.5), note("丙", 18.5, 0.5)));
+
+        LyricFillAligner.SplitResult result =
+                LyricFillAligner.split(tracks, List.of(0), null, null);
+
+        assertEquals(2, result.lines().size());
+        assertEquals(List.of("甲", "乙", "+"),
+                result.lines().get(0).slots().stream().map(FillSlot::original).toList());
+        assertEquals("丙", result.lines().get(1).originalText());
+
+        List<FillLine> lines = List.of(new FillLine(
+                List.of(new FillSlot(0, 0, "+", SlotType.HANZI),
+                        new FillSlot(0, 1, "+", SlotType.HANZI)),
+                "++", 2, 0L));
+        List<FillLine> fixed = LyricFillAligner.syncDashes(lines, List.of(List.of("啊", "")));
+        assertEquals("+", fixed.getFirst().slots().get(0).original());
+        assertEquals(SlotType.HANZI, fixed.getFirst().slots().get(0).slotType());
+        assertEquals("+", fixed.getFirst().slots().get(1).original());
+        assertEquals(SlotType.DASH, fixed.getFirst().slots().get(1).slotType());
+        assertEquals(1, fixed.getFirst().needCount());
+        assertEquals("", fixed.getFirst().originalText());
+    }
+
     @Test
     public void split_allDashLineMergesAway() {
         // 整句都是延音：并回上一句后整句删掉，不留空句

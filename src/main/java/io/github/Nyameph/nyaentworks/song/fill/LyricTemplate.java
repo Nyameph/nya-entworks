@@ -116,9 +116,9 @@ public record LyricTemplate(Long fillId,
     /**
      * 时间线上的一个槽位，回指到具体音符。与音符一一对应（DASH / BREATH / ZERO 也有槽位）。
      *
-     * <p><b>填了字的记号格</b>：界面上点一下 {@code -} / {@code 0} 槽位就能往里填一个字，
+     * <p><b>填了字的记号格</b>：界面上点一下 {@code -} / {@code +} / {@code 0} 槽位就能往里填一个字，
      * 保存时该槽位的 {@code slotType} 就地改成 {@code HANZI}、{@code original} 仍是
-     * {@code "-"} / {@code "0"}（{@code br} 不可手填）。用 {@code original} 做标记而不是给
+     * {@code "-"} / {@code "+"} / {@code "0"}（{@code br} 不可手填）。用 {@code original} 做标记而不是给
      * 这个 record 加字段：老库的 {@code lines_json} 里没有那个字段，加了解析还得兼容。
      * 改完之后「需填字数」自然把它算进去（{@link SlotType#fillable()}），而
      * {@link LyricFillAligner#originalTextOf} 靠 {@code original} 是记号把它排除在原词之外。

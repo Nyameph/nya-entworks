@@ -4059,6 +4059,33 @@ th.sortable:hover {
     font-size: 11px;
 }
 
+.tg-editor-file-main.has-poster {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+}
+
+.tg-editor-file-copy {
+    min-width: 0;
+}
+
+.tg-editor-file-copy strong {
+    overflow-wrap: anywhere;
+}
+
+.tg-video-poster-open.tg-editor-file-poster {
+    width: 72px;
+    border-radius: 6px;
+    cursor: zoom-in;
+}
+
+.tg-video-poster-open.tg-editor-file-poster img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
 .tg-video-posters {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(190px, 250px));

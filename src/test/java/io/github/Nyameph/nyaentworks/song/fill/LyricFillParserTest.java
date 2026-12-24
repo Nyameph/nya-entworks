@@ -228,6 +228,30 @@ public class LyricFillParserTest {
     }
 
     /**
+     * {@code +} 是 SynthV 的音节分割符，与 {@code -} 延音同口径：不占字数、不可填；
+     * 原词保留 {@code +}（回填模板文本要原样写回 {@code +}，不能改写成 {@code -}）。
+     */
+    @Test
+    public void parse_plusIsSyllableSplitDash() {
+        String svp = """
+                {"tracks": [{"name": "填词", "mainGroup": {"notes": [
+                   {"lyrics": "Some", "onset": 100, "duration": 100},
+                   {"lyrics": "+", "onset": 200, "duration": 100},
+                   {"lyrics": "where", "onset": 300, "duration": 100}
+                ]}}]}
+                """;
+        List<FillNote> notes = LyricFillParser.parseJson(svp).getFirst().notes();
+
+        assertEquals("+", notes.get(1).lyrics());
+        assertEquals(SlotType.DASH, notes.get(1).slotType());
+        assertFalse(notes.get(1).slotType().fillable());
+        assertEquals(SlotType.DASH, LyricFillParser.slotTypeOf("+"));
+        assertEquals(SlotType.DASH, LyricFillParser.slotTypeOf("'+"));
+        // 带内容的 `+nobody` 不是单独的记号：照旧按英文词处理
+        assertEquals(SlotType.ENGLISH, LyricFillParser.slotTypeOf("+nobody"));
+    }
+
+    /**
      * 全角撇号 / 撇号后夹空格 / 词两端的引号与空白，都在解析阶段清掉（2026-09-13，第 56 条）。
      *
      * <p>实测《气泡少女》：主旋律写 {@code 两}、和声写 {@code ‘两}（U+2018 前缀），另一处写

@@ -1,6 +1,7 @@
 package io.github.Nyameph.nyaentworks.song.service;
 
 import io.github.Nyameph.nyaentworks.common.config.ConditionalOnSong;
+import io.github.Nyameph.nyaentworks.common.tool.ProcessTree;
 import io.github.Nyameph.nyaentworks.song.config.SongProperties;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
@@ -156,8 +157,13 @@ public class SongMediaCompressor {
             command.add(temporaryTarget.toString());
             ToolResult result = run(command, root, CONVERT_TIMEOUT, "ffmpeg 压缩");
             if (result.exitCode() != 0) {
+                if (missingAudioStream(result.output())) {
+                    throw new MissingAudioStreamException(
+                            "源文件没有音频流，无法转换为音频：" + source.getFileName());
+                }
                 throw new IllegalStateException("ffmpeg 压缩失败（退出码 "
-                        + result.exitCode() + "）：" + result.output());
+                        + result.exitCode() + "）："
+                        + SongMediaCompressor.abbreviatedOutput(result.output()));
             }
             try {
                 if (!Files.isRegularFile(temporaryTarget) || Files.size(temporaryTarget) <= 0) {
@@ -174,6 +180,36 @@ public class SongMediaCompressor {
                     // 临时输入清理失败不影响压缩结果。
                 }
             }
+        }
+    }
+
+    static boolean missingAudioStream(String output) {
+        return output != null
+                && output.contains("matches no streams")
+                && output.contains("0:a:0");
+    }
+
+    static String abbreviatedOutput(String output) {
+        if (output == null) {
+            return "";
+        }
+        String text = output.strip();
+        if (text.length() <= 1200) {
+            return text;
+        }
+        int head = 500;
+        int tail = 300;
+        return text.substring(0, head)
+                + "\n…（省略 " + (text.length() - head - tail) + " 字符）…\n"
+                + text.substring(text.length() - tail);
+    }
+
+    /**
+     * 源文件确实没有音轨（例如纯画面的视频附件），不是 ffmpeg 或预设坏了。
+     */
+    static class MissingAudioStreamException extends IllegalStateException {
+        MissingAudioStreamException(String message) {
+            super(message);
         }
     }
 
@@ -304,9 +340,7 @@ public class SongMediaCompressor {
             );
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            if (process != null) {
-                process.destroyForcibly();
-            }
+            ProcessTree.destroyForcibly(process);
             throw new IllegalStateException(label + "被中断", e);
         } catch (IOException e) {
             throw new IllegalStateException("启动 " + label + " 失败："

@@ -2918,7 +2918,7 @@ const SongFillPage = (() => {
                 units.push(word);
                 word = '';
             }
-            if (ch === '-' || /\p{Script=Han}/u.test(ch)) {
+            if (ch === '-' || ch === '+' || /\p{Script=Han}/u.test(ch)) {
                 units.push(ch);
             }
         }
@@ -3680,8 +3680,8 @@ const SongFillPage = (() => {
 
     const isBreath = (slot) => slot.slotType === 'BREATH';
 
-    /** 延音槽位：不管点没点开，original 都是 `-` */
-    const isDash = (slot) => slot.original === '-';
+    /** 延音槽位（含 SynthV 的音节分割符 `+`，同口径）：不管点没点开，original 都是 `-` / `+` */
+    const isDash = (slot) => slot.original === '-' || slot.original === '+';
 
     /**
      * 不发声记号槽位（`0` 静音占位 / `cl` 喉塞音占位）：与延音 / 换气一样不自动填词、

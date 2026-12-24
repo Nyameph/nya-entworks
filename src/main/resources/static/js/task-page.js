@@ -126,15 +126,16 @@ const TaskPage = (() => {
             const pct = t.total ? Math.round(t.done * 100 / t.total) : 0;
             const rerun = (t.status === 'FAILED' || t.status === 'INTERRUPTED')
                 && t.rerunnable;
-            // 终态才能删；PENDING/RUNNING 还在内存热态和队列里，删了库行会漏进度
-            const deletable = t.status === 'DONE' || t.status === 'FAILED'
-                || t.status === 'INTERRUPTED';
+            // 运行中的可以中断（然后重跑或删除）；排队中的可直接删；终态可删
+            const interruptible = t.status === 'RUNNING';
+            const deletable = t.status === 'PENDING' || t.status === 'DONE'
+                || t.status === 'FAILED' || t.status === 'INTERRUPTED';
             const typeLabel = TYPE_LABEL[t.taskType] || (t.taskType || '');
             // source=RERUN 表示这条是任务页点「重新执行」后重跑的（复用原行，不再另起新行）
             const srcMark = t.source === 'RERUN'
                 ? '<div class="small muted">↺ 重跑</div>' : '';
             const speed = TaskPoll.formatSpeed(t.downloadBytesPerSecond);
-            html += '<tr data-id="' + t.id + '">'
+            html += '<tr data-id="' + t.id + '" data-status="' + t.status + '">'
                 + '<td class="small muted mono">' + UI.esc(fmt(t.createTime)) + '</td>'
                 + '<td><span class="tag">' + UI.esc(typeLabel) + '</span>' + srcMark + '</td>'
                 + '<td><span class="tag">' + UI.esc(t.module || '') + '</span></td>'
@@ -150,6 +151,9 @@ const TaskPage = (() => {
                 + '<td>'
                 + (rerun
                     ? '<button type="button" class="btn-plain" data-act="rerun">重新执行</button>'
+                    : '')
+                + (interruptible
+                    ? '<button type="button" class="btn-plain" data-act="interrupt">中断</button>'
                     : '')
                 + (deletable
                     ? '<button type="button" class="btn-danger" data-act="del">删除</button>'
@@ -196,10 +200,17 @@ const TaskPage = (() => {
                 await rerun(btn, ev.target.closest('tr[data-id]').dataset.id);
             };
         });
+        box.querySelectorAll('[data-act="interrupt"]').forEach(btn => {
+            btn.onclick = async (ev) => {
+                ev.stopPropagation();
+                await interruptTask(btn, ev.target.closest('tr[data-id]').dataset.id);
+            };
+        });
         box.querySelectorAll('[data-act="del"]').forEach(btn => {
             btn.onclick = async (ev) => {
                 ev.stopPropagation();
-                await delTask(btn, ev.target.closest('tr[data-id]').dataset.id);
+                const tr = ev.target.closest('tr[data-id]');
+                await delTask(btn, tr.dataset.id, tr.dataset.status);
             };
         });
     }
@@ -235,6 +246,24 @@ const TaskPage = (() => {
         load(host, '', '');
     }
 
+    async function interruptTask(btn, id) {
+        if (!await UI.confirm('中断这个正在执行的任务？\n\n'
+            + '任务会在下一个检查点停下，正在跑的子进程会被终止；'
+            + '已经做过的磁盘改动不会回退。中断后可以点「重新执行」或「删除」。',
+            {title: '中断任务', okText: '中断'})) {
+            return;
+        }
+        await UI.withBusy(btn, '中断中…', async () => {
+            try {
+                await Api.post('/api/tasks/' + id + '/interrupt');
+                UI.ok('已请求中断，等待任务停下');
+                reloadList();
+            } catch (e) {
+                UI.err(e.message);
+            }
+        });
+    }
+
     /** 删除 / 批量删除后重拉列表，保留当前模块与状态的筛选 */
     function reloadList() {
         const host = document.getElementById('page-body');
@@ -243,9 +272,12 @@ const TaskPage = (() => {
         load(host, m ? m.value : '', s ? s.value : '');
     }
 
-    async function delTask(btn, id) {
-        if (!await UI.confirm('删除这条任务记录？\n\n只删掉这条历史记录，'
-            + '不影响已经做完的磁盘 / 库改动。', {title: '删除任务', okText: '删除'})) {
+    async function delTask(btn, id, status) {
+        const tip = status === 'PENDING'
+            ? '删除这条排队中的任务？\n\n它还没开始执行，删除后不会再执行，记录也会一起移除。'
+            : '删除这条任务记录？\n\n只删掉这条历史记录，'
+                + '不影响已经做完的磁盘 / 库改动。';
+        if (!await UI.confirm(tip, {title: '删除任务', okText: '删除'})) {
             return;
         }
         await UI.withBusy(btn, '删除中…', async () => {

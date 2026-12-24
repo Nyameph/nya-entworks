@@ -151,6 +151,7 @@ public class AsyncTaskService {
         }
 
         AsyncTask row;
+        Hot hot;
         Long id;
         synchronized (coalescingLock) {
             if (coalescedVersion != null) {
@@ -179,9 +180,9 @@ public class AsyncTaskService {
                 coalescedRequests.put(
                         type, new CoalescedRequest(id, coalescedVersion));
             }
+            hot = new Hot(row);
+            hotTasks.put(id, hot);
         }
-        Hot hot = new Hot(row);
-        hotTasks.put(id, hot);
         String coalescedKey = coalescedVersion == null ? null : type;
         queue(handler.queueKey()).submit(() -> execute(id, hot, handler, params, coalescedKey));
         log.info("任务已提交 #{} {} ({})", id, row.getTaskName(), type);
@@ -209,29 +210,68 @@ public class AsyncTaskService {
             String coalescedKey
     ) {
         while (true) {
-            hot.resetForRun();
+            synchronized (hot) {
+                if (hot.cancelled) {
+                    return;
+                }
+                hot.worker = Thread.currentThread();
+                hot.resetForRun();
+            }
             flush(hot, true);
+            boolean interrupted = false;
             try {
                 Object result = handler.run(params, hot);
-                hot.status = AsyncTaskStatus.DONE;
-                hot.message = StringUtils.defaultIfBlank(handler.summarizeResult(result), "完成");
-                hot.resultJson = result == null ? null : objectMapper.writeValueAsString(result);
+                if (hot.interruptRequested) {
+                    markInterrupted(hot);
+                    interrupted = true;
+                } else {
+                    hot.status = AsyncTaskStatus.DONE;
+                    hot.message = StringUtils.defaultIfBlank(handler.summarizeResult(result), "完成");
+                    hot.resultJson = result == null ? null : objectMapper.writeValueAsString(result);
+                }
+            } catch (TaskInterruptedError e) {
+                log.info("任务被中断 #{} {}", id, hot.taskName);
+                markInterrupted(hot);
+                interrupted = true;
             } catch (Exception | LinkageError e) {
-                log.error("任务失败 #{} {}", id, hot.taskName, e);
-                hot.status = AsyncTaskStatus.FAILED;
-                hot.message = "失败";
-                hot.error = describe(e);
+                if (hot.interruptRequested) {
+                    log.info("任务被中断 #{} {}", id, hot.taskName);
+                    markInterrupted(hot);
+                    interrupted = true;
+                } else {
+                    log.error("任务失败 #{} {}", id, hot.taskName, e);
+                    hot.status = AsyncTaskStatus.FAILED;
+                    hot.message = "失败";
+                    hot.error = describe(e);
+                }
             }
-            if (coalescedKey != null && takePendingCoalescedRun(
-                    coalescedKey, id)) {
+            if (!interrupted && coalescedKey != null
+                    && takePendingCoalescedRun(coalescedKey, id)) {
                 hot.message = "检测到新输入，合并补跑…";
                 continue;
+            }
+            if (interrupted && coalescedKey != null) {
+                synchronized (coalescingLock) {
+                    dropCoalescedLocked(id);
+                }
             }
             hot.endTime = LocalDateTime.now();
             flush(hot, true);
             hotTasks.remove(id);
+            synchronized (hot) {
+                hot.worker = null;
+            }
+            // 中断标志会留在池线程上，不清掉下一个任务一 sleep / waitFor 就立刻抛异常
+            Thread.interrupted();
             return;
         }
+    }
+
+    private static void markInterrupted(Hot hot) {
+        hot.status = AsyncTaskStatus.INTERRUPTED;
+        hot.message = "已中断";
+        hot.error = "已被手动中断。确认磁盘状态后可点「重新执行」从头再跑一遍";
+        hot.endTime = LocalDateTime.now();
     }
 
     private boolean takePendingCoalescedRun(String type, Long taskId) {
@@ -442,41 +482,45 @@ public class AsyncTaskService {
             }
         }
 
-        // 原子重置：只在仍是终态时把它翻回 PENDING。并发连点时只有一条 UPDATE 能命中，
-        // 另一条 affected=0，据此报「已经在重跑」——这是防重复提交的权威兜底。
-        // LambdaUpdateWrapper 的 set 能写 null（生成 SET xx = NULL），
-        // 用来清掉上次的结果/错误/日志/起止时间
-        int updated = taskMapper.update(null, Wrappers.<AsyncTask>lambdaUpdate()
-                .eq(AsyncTask::getId, id)
-                .in(AsyncTask::getStatus, AsyncTaskStatus.DONE,
-                        AsyncTaskStatus.FAILED, AsyncTaskStatus.INTERRUPTED)
-                .set(AsyncTask::getStatus, AsyncTaskStatus.PENDING)
-                .set(AsyncTask::getSource, AsyncTaskSource.RERUN)
-                .set(AsyncTask::getProgressDone, 0)
-                .set(AsyncTask::getProgressTotal, 0)
-                .set(AsyncTask::getMessage, "排队中…")
-                .set(AsyncTask::getError, null)
-                .set(AsyncTask::getResultJson, null)
-                .set(AsyncTask::getLogs, null)
-                .set(AsyncTask::getStartTime, null)
-                .set(AsyncTask::getEndTime, null)
-                .set(AsyncTask::getUpdateTime, LocalDateTime.now()));
-        if (updated == 0) {
-            throw new IllegalStateException("任务 #" + id + " 已经在重新执行，别重复点");
-        }
-
-        // 热态用重置后的行。params 已在上面反序列化（含执行中 updateParams 过的最新值）
-        AsyncTask reset = new AsyncTask();
-        reset.setId(id);
-        reset.setTaskType(row.getTaskType());
-        reset.setModule(row.getModule());
-        reset.setTaskName(row.getTaskName());
-        reset.setSource(AsyncTaskSource.RERUN);
-        reset.setCreateTime(row.getCreateTime());
-        Hot hot = new Hot(reset);
-        hotTasks.put(id, hot);
         final Object runParams = params;
-        queue(handler.queueKey()).submit(() -> execute(id, hot, handler, runParams));
+        synchronized (coalescingLock) {
+            // 原子重置：只在仍是终态时把它翻回 PENDING。并发连点时只有一条 UPDATE 能命中，
+            // 另一条 affected=0，据此报「已经在重跑」——这是防重复提交的权威兜底。
+            // LambdaUpdateWrapper 的 set 能写 null（生成 SET xx = NULL），
+            // 用来清掉上次的结果/错误/日志/起止时间。
+            // 与 delete(PENDING) 共用 coalescingLock：要么删除看见排队中的热态并取消，
+            // 要么重跑看见行已不在。
+            int updated = taskMapper.update(null, Wrappers.<AsyncTask>lambdaUpdate()
+                    .eq(AsyncTask::getId, id)
+                    .in(AsyncTask::getStatus, AsyncTaskStatus.DONE,
+                            AsyncTaskStatus.FAILED, AsyncTaskStatus.INTERRUPTED)
+                    .set(AsyncTask::getStatus, AsyncTaskStatus.PENDING)
+                    .set(AsyncTask::getSource, AsyncTaskSource.RERUN)
+                    .set(AsyncTask::getProgressDone, 0)
+                    .set(AsyncTask::getProgressTotal, 0)
+                    .set(AsyncTask::getMessage, "排队中…")
+                    .set(AsyncTask::getError, null)
+                    .set(AsyncTask::getResultJson, null)
+                    .set(AsyncTask::getLogs, null)
+                    .set(AsyncTask::getStartTime, null)
+                    .set(AsyncTask::getEndTime, null)
+                    .set(AsyncTask::getUpdateTime, LocalDateTime.now()));
+            if (updated == 0) {
+                throw new IllegalStateException("任务 #" + id + " 已经在重新执行，别重复点");
+            }
+
+            // 热态用重置后的行。params 已在上面反序列化（含执行中 updateParams 过的最新值）
+            AsyncTask reset = new AsyncTask();
+            reset.setId(id);
+            reset.setTaskType(row.getTaskType());
+            reset.setModule(row.getModule());
+            reset.setTaskName(row.getTaskName());
+            reset.setSource(AsyncTaskSource.RERUN);
+            reset.setCreateTime(row.getCreateTime());
+            Hot hot = new Hot(reset);
+            hotTasks.put(id, hot);
+            queue(handler.queueKey()).submit(() -> execute(id, hot, handler, runParams));
+        }
         log.info("任务已重跑 #{} {} ({})", id, row.getTaskName(), row.getTaskType());
         return id;
     }
@@ -519,21 +563,86 @@ public class AsyncTaskService {
     // ------------------------------------------------------------------
 
     /**
-     * 删除一条任务记录。只允许删终态（DONE / FAILED / INTERRUPTED），
-     * 运行中或排队的任务还在内存热态和队列里，删了库行会让进度刷库扑空、记录凭空消失。
+     * 中断一条正在运行的任务。
+     * <p>给执行线程发中断信号并置取消标记：阻塞在子进程等待上的任务会被立刻唤醒，
+     * 子进程由各自的 runner 销毁；长循环在下次调 {@link AsyncTaskContext#message} /
+     * {@code progress} / {@code log} 时抛出 {@link TaskInterruptedError} 退出。
+     * 任务线程退出后落成 {@code INTERRUPTED}（不是 FAILED），之后可以「重新执行」或「删除」。
+     * 排队中的任务不归这里管 —— 直接删除即可取消。
      *
-     * @return 删除的条数（0 或 1）
+     * @return 原任务 id
      */
-    public int delete(Long id) {
+    public Long interrupt(Long id) {
         AsyncTask row = taskMapper.selectById(id);
         if (row == null) {
             throw new IllegalArgumentException("任务不存在：" + id + "。它可能已被历史清理删掉");
         }
-        if (row.getStatus() != null && !row.getStatus().isFinished()) {
-            throw new IllegalStateException("任务 #" + id + " 还在执行（" + row.getStatus()
-                    + "），不能删除，等它跑完再说");
+        Hot hot = hotTasks.get(id);
+        if (hot == null) {
+            throw new IllegalStateException("任务 #" + id + " 当前不在运行（" + row.getStatus()
+                    + "），不能中断");
         }
-        return taskMapper.deleteById(id);
+        synchronized (hot) {
+            if (hot.status == AsyncTaskStatus.PENDING) {
+                throw new IllegalStateException("任务 #" + id + " 还在排队中，删除即可取消，不能中断");
+            }
+            if (hot.status != AsyncTaskStatus.RUNNING) {
+                throw new IllegalStateException("任务 #" + id + " 当前不在运行（" + hot.status
+                        + "），不能中断");
+            }
+            if (hot.interruptRequested) {
+                return id;
+            }
+            hot.interruptRequested = true;
+            hot.message = "正在中断…";
+            if (hot.worker != null) {
+                hot.worker.interrupt();
+            }
+        }
+        log.info("任务 #{} 已请求中断", id);
+        return id;
+    }
+
+    /**
+     * 删除一条任务记录。
+     * <p>终态（DONE / FAILED / INTERRUPTED）直接删记录。排队中（PENDING）的也允许删：
+     * 先给内存热态打取消标记并从 {@link #hotTasks} 摘掉，队列里那个 runnable 轮到时
+     * 看见取消标记直接退出、不会执行也不会刷库；同时清掉合并请求的登记，之后再提交
+     * 同类 Coalesced 请求会新建一条而不是撞回已删除的 id。
+     * <p>运行中（RUNNING）的仍不能删——任务体已经在动磁盘，删了记录也没法让工作停下，
+     * 刷库还会扑空。
+     *
+     * @return 删除的条数（0 或 1）
+     */
+    public int delete(Long id) {
+        synchronized (coalescingLock) {
+            AsyncTask row = taskMapper.selectById(id);
+            if (row == null) {
+                throw new IllegalArgumentException("任务不存在：" + id + "。它可能已被历史清理删掉");
+            }
+            if (row.getStatus() == AsyncTaskStatus.PENDING) {
+                Hot hot = hotTasks.get(id);
+                if (hot != null) {
+                    if (!hot.cancelIfPending()) {
+                        throw new IllegalStateException("任务 #" + id + " 已经开始执行（RUNNING），"
+                                + "不能删除，等它跑完再说");
+                    }
+                    hotTasks.remove(id);
+                }
+                dropCoalescedLocked(id);
+                return taskMapper.deleteById(id);
+            }
+            if (row.getStatus() != null && !row.getStatus().isFinished()) {
+                throw new IllegalStateException("任务 #" + id + " 还在执行（" + row.getStatus()
+                        + "），不能删除，等它跑完再说");
+            }
+            dropCoalescedLocked(id);
+            return taskMapper.deleteById(id);
+        }
+    }
+
+    private void dropCoalescedLocked(Long id) {
+        coalescedRequests.values().removeIf(state -> id.equals(state.taskId));
     }
 
     /**
@@ -633,6 +742,15 @@ public class AsyncTaskService {
 
         private final List<String> logs = new ArrayList<>();
 
+        /** 排队中被删除时置位；execute 拿到热态对象后见到它就跳过执行 */
+        private boolean cancelled;
+
+        /** 手动中断请求；置位后上下文方法会抛 {@link TaskInterruptedError} */
+        private volatile boolean interruptRequested;
+
+        /** 正在执行这条任务的池线程，中断时用它发 interrupt() */
+        private volatile Thread worker;
+
         private volatile AsyncTaskStatus status = AsyncTaskStatus.PENDING;
         private volatile int done;
         private volatile int total;
@@ -656,6 +774,15 @@ public class AsyncTaskService {
             this.createTime = row.getCreateTime();
         }
 
+        /** 排队中的任务被删除时调用；已经开始执行（RUNNING）或已取消时返回 false */
+        private synchronized boolean cancelIfPending() {
+            if (cancelled || status != AsyncTaskStatus.PENDING) {
+                return false;
+            }
+            cancelled = true;
+            return true;
+        }
+
         private synchronized void resetForRun() {
             status = AsyncTaskStatus.RUNNING;
             done = 0;
@@ -664,6 +791,7 @@ public class AsyncTaskService {
             message = "准备中…";
             error = null;
             resultJson = null;
+            interruptRequested = false;
             startTime = LocalDateTime.now();
             endTime = null;
             lastFlushAt = 0;
@@ -676,8 +804,15 @@ public class AsyncTaskService {
             return id;
         }
 
+        private void checkInterrupt() {
+            if (interruptRequested && Thread.currentThread() == worker) {
+                throw new TaskInterruptedError(id);
+            }
+        }
+
         @Override
         public void progress(int done, int total, String message) {
+            checkInterrupt();
             this.done = done;
             this.total = total;
             if (message != null) {
@@ -688,6 +823,7 @@ public class AsyncTaskService {
 
         @Override
         public void message(String message) {
+            checkInterrupt();
             this.message = message;
             flush(this, false);
         }
@@ -700,6 +836,7 @@ public class AsyncTaskService {
 
         @Override
         public synchronized void log(String line) {
+            checkInterrupt();
             if (logs.size() >= properties.getMaxLogLines()) {
                 // 掐中间：开头是参数与总数，结尾是失败明细，中间是流水账。
                 // 直接停止记录会把最有用的失败明细丢掉，所以是丢中间不是丢末尾
@@ -711,6 +848,7 @@ public class AsyncTaskService {
 
         @Override
         public void updateParams(Object params) {
+            checkInterrupt();
             try {
                 AsyncTask update = new AsyncTask();
                 update.setId(id);
@@ -745,6 +883,18 @@ public class AsyncTaskService {
             return new TaskView(id, taskType, module, taskName, status, done, total,
                     downloadBytesPerSecond, message, error, null, null, snapshotLogs(),
                     source, rerunFromId, false, startTime, endTime, createTime);
+        }
+    }
+
+    /**
+     * 手动中断后由 {@link Hot#checkInterrupt()} 抛出。
+     * <p>继承 {@link Error} 而不是 {@link RuntimeException}：各任务体里普遍有
+     * {@code catch (Exception e)} 的逐项容错循环，继承 Exception 会被它们吞掉、
+     * 循环继续跑下去；Error 会穿过这些 catch 直接退到 {@link #execute}。
+     */
+    private static final class TaskInterruptedError extends Error {
+        private TaskInterruptedError(Long taskId) {
+            super("任务 #" + taskId + " 已被手动中断");
         }
     }
 }

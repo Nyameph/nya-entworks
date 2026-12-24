@@ -13,7 +13,7 @@
     <!-- 版本号的真源就是这一行（tools/bump_version.py 改的就是它，
          desktop/package.json 由那个脚本同步）。解析成 MAJOR.MINOR.PATCH 三段，
          不带 -SNAPSHOT 之类的后缀 —— 脚本按纯三段数字读，带后缀会直接报错而不是静默改坏 -->
-    <version>1.1.89</version>
+    <version>1.1.96</version>
     <name>nya-entworks</name>
     <description>nya-entworks</description>
     <url/>

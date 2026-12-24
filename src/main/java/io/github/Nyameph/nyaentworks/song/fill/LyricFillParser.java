@@ -323,6 +323,10 @@ public final class LyricFillParser {
                     // 撇号前缀的减号同样只是延音，不能当成一个待填字；导出回填也写普通 `-`
                     return new GlottalLyric("-", false);
                 }
+                if ("+".equals(rest)) {
+                    // 撇号前缀的音节分割符同理：只是延音，回填写普通 `+`
+                    return new GlottalLyric("+", false);
+                }
                 if (!rest.isEmpty() && !"br".equals(rest) && !"0".equals(rest)) {
                     return new GlottalLyric(rest, true);
                 }
@@ -351,14 +355,15 @@ public final class LyricFillParser {
     /**
      * 槽位类型判定（填词工具设计 2.4）。
      *
-     * <p>{@code "-"} 延音、{@code "br"} 呼吸控制、{@code "0"} 静音占位 / {@code "cl"} 喉塞音占位
+     * <p>{@code "-"} 延音、{@code "+"} SynthV 的音节分割符（与延音同口径，算 {@link SlotType#DASH}）、
+     * {@code "br"} 呼吸控制、{@code "0"} 静音占位 / {@code "cl"} 喉塞音占位
      * （SynthV 的 {@code cl} 与 {@code 0} 一样不是歌词、也不自动填字）、含 ASCII 字母算英文单词、
      * 其余算汉字。空 / null 按汉字处理 —— 它确实是一个待填的槽位。喉塞音前缀撇号（{@code '曾}）
      * 在进入判定前已剥掉（见 {@link GlottalLyric}），这里只看核心字；直接调用时也把撇号前缀的
-     * 减号（{@code '-} 及其全角撇号变体）认作延音。
+     * 减号 / 加号（{@code '-} / {@code '+} 及其全角撇号变体）认作延音。
      */
     public static SlotType slotTypeOf(String lyrics) {
-        if (isDashLike(lyrics)) {
+        if (isDashLike(lyrics) || isPlusLike(lyrics)) {
             return SlotType.DASH;
         }
         if ("br".equals(lyrics)) {
@@ -388,9 +393,19 @@ public final class LyricFillParser {
                 && "-".equals(GlottalLyric.of(lyrics).core());
     }
 
+    /**
+     * {@code "+"} 是 SynthV 的音节分割符：与 {@code -} 延音同口径（不占新字、不可填、
+     * 不进 lrc、分句跟本轨前音），区别只在回填模板文本时原样写回 {@code +}。
+     * 撇号前缀的写法（{@code '+} 等）与 {@link #isDashLike} 一样归一成普通 {@code +}。
+     */
+    static boolean isPlusLike(String lyrics) {
+        return lyrics != null && lyrics.indexOf('+') >= 0
+                && "+".equals(GlottalLyric.of(lyrics).core());
+    }
+
     /** 已保存的旧骨架里可能还留着撇号前缀的减号：读取时把它归一成 {@code -}，其余原样返回。 */
     static String canonicalDashAlias(String lyrics) {
-        return isDashLike(lyrics) ? "-" : lyrics;
+        return isDashLike(lyrics) ? "-" : isPlusLike(lyrics) ? "+" : lyrics;
     }
 
     /** blick → 秒（按 120bpm 口径 = BLICK_PER_SECOND；与旧调用兼容） */

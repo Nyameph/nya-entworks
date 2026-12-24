@@ -557,7 +557,7 @@ public class LyricFillService {
 
     /**
      * 回填模板文本：按轨各一份，逐 note 一个 token、**空格分隔**（{@code br}→br、
-     * {@code -}→-、{@code 0}→0、汉字/英文→填的词），整条轨就是一行。
+     * {@code -}→-、{@code +}（SynthV 音节分割符）→+、{@code 0}→0、汉字/英文→填的词），整条轨就是一行。
      *
      * <p><b>先查填词表再看槽位类型</b>：被点开的延音（界面上把 {@code -} 槽位激活）填了字，
      * 在 {@code lines} 里是 {@code HANZI}，但骨架里那个音符仍是 {@code DASH} ——
@@ -613,7 +613,8 @@ public class LyricFillService {
                 }
                 if (value == null) {
                     value = switch (note.slotType()) {
-                        case DASH -> "-";
+                        // 回填模板文本写回原记号：`+` 是 SynthV 的音节分割符，不能改写成延音 `-`
+                        case DASH -> LyricFillParser.isPlusLike(note.lyrics()) ? "+" : "-";
                         case BREATH -> "br";
                         // 0 / cl 都按原记号回填：cl 是 SynthV 的喉塞音占位，不能改写成 0
                         case ZERO -> note.lyrics();
@@ -667,7 +668,8 @@ public class LyricFillService {
                     j++;
                     continue;
                 }
-                if (next.slotType() == SlotType.DASH && "-".equals(tokens.get(j))) {
+                if (next.slotType() == SlotType.DASH && (LyricFillParser.isDashLike(tokens.get(j))
+                        || LyricFillParser.isPlusLike(tokens.get(j)))) {
                     j++;
                     continue;
                 }
@@ -1050,7 +1052,7 @@ public class LyricFillService {
             }
             int produced = 0;
             if (cell != null) {
-                String piece = cell.replace("-", "");
+                String piece = cell.replace("-", "").replace("+", "");
                 boolean english = LyricFillAligner.hasAsciiLetter(piece);
                 // 英文格前后留空格：中文—英文、英文—中文、连续两个英文格都只隔一个空格；
                 // 行首 / 行尾不补，已有 gap / br 空位不叠成两个。

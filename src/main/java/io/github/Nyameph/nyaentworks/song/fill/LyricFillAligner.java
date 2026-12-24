@@ -2883,17 +2883,17 @@ public final class LyricFillAligner {
     }
 
     /**
-     * 原词 = 拼接可填槽位的原值。{@code -} / {@code br} / {@code 0} 不参与 —— 被点开的延音
+     * 原词 = 拼接可填槽位的原值。{@code -} / {@code +} / {@code br} / {@code 0} 不参与 —— 被点开的延音
      * 或静音占位（{@code slotType} 已改成 {@code HANZI}，见 {@link FillSlot}）也不参与，
-     * 否则原词里会凭空多一个 {@code -} / {@code 0}。
+     * 否则原词里会凭空多一个 {@code -} / {@code +} / {@code 0}。
      */
     public static String originalTextOf(List<FillSlot> slots) {
         StringBuilder sb = new StringBuilder();
         for (FillSlot slot : slots) {
             String original = slot.original();
             if (slot.slotType().fillable() && original != null
-                    && !"-".equals(original) && !"br".equalsIgnoreCase(original)
-                    && !"0".equals(original)) {
+                    && !LyricFillParser.isDashLike(original) && !LyricFillParser.isPlusLike(original)
+                    && !"br".equalsIgnoreCase(original) && !"0".equals(original)) {
                 sb.append(original);
             }
         }
@@ -3216,10 +3216,11 @@ public final class LyricFillAligner {
                 // 记号格的开关只认原词：填开了就是普通待填格，空着就还原成它本来的记号
                 boolean hasValue = k < row.size() && StringUtils.isNotBlank(row.get(k));
                 boolean dashLike = LyricFillParser.isDashLike(slot.original());
-                String original = dashLike ? "-" : slot.original();
-                boolean glottal = dashLike ? false : slot.glottal();
+                boolean plusLike = LyricFillParser.isPlusLike(slot.original());
+                String original = dashLike ? "-" : plusLike ? "+" : slot.original();
+                boolean glottal = (dashLike || plusLike) ? false : slot.glottal();
                 SlotType want;
-                if ("-".equals(original)) {
+                if ("-".equals(original) || "+".equals(original)) {
                     want = hasValue ? SlotType.HANZI : SlotType.DASH;
                 } else if (LyricFillParser.isZeroLike(original)) {
                     want = hasValue ? SlotType.HANZI : SlotType.ZERO;

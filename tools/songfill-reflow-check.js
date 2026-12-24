@@ -589,6 +589,11 @@ eq(X.isZero({original: 'cl', slotType: 'ZERO'}), true, 'cl 按不发声记号处
 eq(X.isZero({original: '0', slotType: 'ZERO'}), true, '0 仍按不发声记号处理');
 eq(X.isFillable({original: 'cl', slotType: 'ZERO'}), false, 'cl 不占需填字数');
 
+// 「+」是 SynthV 的音节分割符：与「-」同口径 —— isDash 认它，批量填词当普通单元。
+eq(X.isDash({original: '+', slotType: 'DASH'}), true, '「+」按延音槽位处理');
+eq(X.isDash({original: '+', slotType: 'HANZI'}), true, '点开后 original 仍是 +，依旧认作延音');
+eq(X.batchUnits('我+你'), ['我', '+', '你'], '「+」也切成单元，与「-」同权');
+
 // ==================== 12) 光标离开才抄给合唱副本的空格 ====================
 // 「两个轨道因为音符相同合并成一句」= build() 那种逐格相同（组 1 是组 0 的副本）。
 // 只补空格、不覆盖；源格自己空着也不反向回填。

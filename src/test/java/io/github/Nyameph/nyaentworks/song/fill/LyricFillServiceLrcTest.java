@@ -242,6 +242,26 @@ public class LyricFillServiceLrcTest {
         assertEquals("甲 - 乙", texts.getFirst().text());
     }
 
+    /**
+     * SynthV 的音节分割符 `+` 与 `-` 延音完全同口径：不进 lrc、空位落在链尾；
+     * 区别只在回填模板文本要原样写回 `+`（不能改写成 `-`）。
+     */
+    @Test
+    public void plusSyllableSplitBehavesLikeDashAndRoundTripsAsPlus() {
+        Fixture f = fixture(0, note("甲", 0.0, 0.5), note("+", 0.5, 0.5), note("乙", 1.0, 0.5));
+        List<FillLine> lines = List.of(line(f));
+        List<List<String>> blank = List.of(List.of("", "", ""));
+
+        String lrc = LyricFillService.buildLrc(setting(), List.of(f.track()), lines, blank,
+                List.of(), List.of(List.of(false, true, false)), List.of(), null);
+        assertTrue(bodyOf(lrc).endsWith("[00:00.00]甲 乙\n"), lrc);
+        assertFalse(lrc.contains("+"), lrc);
+
+        var texts = LyricFillService.buildTrackTexts(List.of(f.track()),
+                Map.of(), Map.of(), Map.of());
+        assertEquals("甲 + 乙", texts.getFirst().text());
+    }
+
     /** `cl` 与 `0` 在 lrc 里都不出现，但回填模板文本各按原记号写回，不能把 cl 改成 0。 */
     @Test
     public void clAndZeroStayOutOfLrcButRoundTripInBackfill() {

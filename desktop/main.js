@@ -82,6 +82,65 @@ let backendOrigin = null;
 let restarting = false;
 /** 最近一次意外退出后的自动重启时间，用于拦住“启动即崩”的无限循环 */
 let crashRestartTimes = [];
+/** 预下载自动选路网关脚本目录（仅本机存在时启用） */
+let predownloadProxyDir = null;
+let predownloadProxyStopped = false;
+
+function predownloadProxyScript() {
+    if (!projectRoot) return null;
+    const dir = path.join(projectRoot, 'work', 'predownload-proxy');
+    const script = path.join(dir, 'predownload_proxy.py');
+    try {
+        if (fs.statSync(script).isFile()) return {dir, script};
+    } catch (_) {
+        // 不是每个工作区都带这份本机脚本
+    }
+    return null;
+}
+
+function pythonCommand() {
+    return process.platform === 'win32'
+        ? (process.env.NYA_PYTHON || 'python.exe')
+        : (process.env.NYA_PYTHON || 'python3');
+}
+
+/**
+ * 预下载自动选路网关跟着壳一起起停，不改变用户的启动流程。
+ * 脚本不在（比如发给别人的打包产物）就静默跳过。
+ */
+function startPredownloadProxy() {
+    const found = predownloadProxyScript();
+    if (!found) return;
+    predownloadProxyDir = found.dir;
+    try {
+        const child = spawn(pythonCommand(), [found.script, 'start'], {
+            cwd: found.dir,
+            windowsHide: true,
+            stdio: 'ignore',
+            detached: true,
+        });
+        child.on('error', (e) => console.warn('[shell] 预下载代理启动失败:', e.message));
+        child.unref();
+        console.log('[shell] 预下载自动选路网关启动中（127.0.0.1:17897）');
+    } catch (e) {
+        console.warn('[shell] 预下载代理启动失败:', e.message);
+    }
+}
+
+function stopPredownloadProxy() {
+    if (!predownloadProxyDir || predownloadProxyStopped) return;
+    predownloadProxyStopped = true;
+    try {
+        spawnSync(pythonCommand(), [path.join(predownloadProxyDir, 'predownload_proxy.py'), 'stop'], {
+            cwd: predownloadProxyDir,
+            windowsHide: true,
+            stdio: 'ignore',
+            timeout: 10000,
+        });
+    } catch (_) {
+        // 退出清理失败不拦窗口关闭
+    }
+}
 
 // ───────────────────────── 单实例 ─────────────────────────
 
@@ -112,6 +171,7 @@ if (!gotTheLock) {
         }
 
         killStaleSidecar();
+        startPredownloadProxy();
         createWindow();
         startBackendAndNavigate().catch((e) => {
             // 兜底：起点函数自己已经处理了常见失败，这里是最后的网
@@ -124,9 +184,15 @@ if (!gotTheLock) {
     // 注意：Electron 默认在 macOS 上不退出，这里显式改成三平台都退 —— 否则后端会变成孤儿。
     app.on('window-all-closed', () => app.quit());
 
-    // 退出路径有两条，都调一次；killSidecar 幂等
-    app.on('before-quit', () => killSidecar());
-    app.on('will-quit', () => killSidecar());
+    // 退出路径有两条，都调一次；killSidecar / stopPredownloadProxy 幂等
+    app.on('before-quit', () => {
+        killSidecar();
+        stopPredownloadProxy();
+    });
+    app.on('will-quit', () => {
+        killSidecar();
+        stopPredownloadProxy();
+    });
 
     // 让外链走系统浏览器，而不是在应用窗口里打开
     app.on('web-contents-created', (_e, contents) => {

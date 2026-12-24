@@ -36,10 +36,11 @@ public final class LyricFillStore {
             boolean changed = false;
             for (LyricTemplate.FillNote note : track.notes()) {
                 boolean dash = LyricFillParser.isDashLike(note.lyrics());
-                String canonical = dash ? "-" : note.lyrics();
-                SlotType want = dash ? SlotType.DASH
+                boolean plus = LyricFillParser.isPlusLike(note.lyrics());
+                String canonical = dash ? "-" : plus ? "+" : note.lyrics();
+                SlotType want = (dash || plus) ? SlotType.DASH
                         : LyricFillParser.isZeroLike(canonical) ? SlotType.ZERO : note.slotType();
-                boolean glottal = dash ? false : note.glottal();
+                boolean glottal = (dash || plus) ? false : note.glottal();
                 if (note.slotType() == want && Objects.equals(canonical, note.lyrics())
                         && note.glottal() == glottal) {
                     notes.add(note);
@@ -69,10 +70,11 @@ public final class LyricFillStore {
             boolean changed = false;
             for (LyricTemplate.FillSlot slot : line.slots()) {
                 boolean dash = LyricFillParser.isDashLike(slot.original());
-                String canonical = dash ? "-" : slot.original();
-                SlotType want = dash ? SlotType.DASH
+                boolean plus = LyricFillParser.isPlusLike(slot.original());
+                String canonical = dash ? "-" : plus ? "+" : slot.original();
+                SlotType want = (dash || plus) ? SlotType.DASH
                         : LyricFillParser.isZeroLike(canonical) ? SlotType.ZERO : slot.slotType();
-                boolean glottal = dash ? false : slot.glottal();
+                boolean glottal = (dash || plus) ? false : slot.glottal();
                 if (slot.slotType() == want && Objects.equals(canonical, slot.original())
                         && slot.glottal() == glottal) {
                     slots.add(slot);
@@ -81,6 +83,7 @@ public final class LyricFillStore {
                 // 旧库里的 `'-` 是按 HANZI 落下的；归一到 `-` 后先按延音读，是否被用户手填
                 // 由 LyricFillAligner.syncDashes(lines, filled) 根据填词值恢复成 HANZI。
                 // `0` / `cl` 新口径同理：先归 ZERO，填过字的由 syncDashes 恢复 HANZI。
+                // `+`（SynthV 音节分割符）同理：归 DASH，原词保留 `+`。
                 slots.add(new LyricTemplate.FillSlot(slot.trackIndex(), slot.noteIndex(),
                         canonical, want, glottal));
                 changed = true;

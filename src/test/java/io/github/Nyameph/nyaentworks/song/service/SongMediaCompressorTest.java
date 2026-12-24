@@ -91,6 +91,54 @@ class SongMediaCompressorTest {
     }
 
     @Test
+    void missingAudioStreamOutputIsRecognized() {
+        assertTrue(SongMediaCompressor.missingAudioStream("""
+                Stream map '' matches no streams.
+                To ignore this, add a trailing '?' to the map.
+                Failed to set value '0:a:0' for option 'map': Invalid argument
+                """));
+        assertFalse(SongMediaCompressor.missingAudioStream(
+                "Error opening output files: Invalid argument"));
+        assertFalse(SongMediaCompressor.missingAudioStream(null));
+    }
+
+    @Test
+    void videoWithoutAudioFailsWithClearMessage(@TempDir Path tempDir) throws Exception {
+        Assumptions.assumeTrue(ffmpegAvailable(), "本机没有可用的 ffmpeg");
+        Path source = tempDir.resolve("silent.mp4");
+        Process process = new ProcessBuilder(
+                "ffmpeg", "-nostdin", "-y", "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "testsrc2=duration=2:size=160x90:rate=5",
+                "-pix_fmt", "yuv420p",
+                source.toString())
+                .redirectErrorStream(true)
+                .start();
+        String output = new String(process.getInputStream().readAllBytes());
+        assertEquals(0, process.waitFor(), output);
+
+        SongMediaCompressor compressor = new SongMediaCompressor(new SongProperties());
+        var preset = SongMediaCompressor.parsePreset(
+                AUDIO_XML, SongMediaCompressor.Kind.AUDIO_MP3);
+        SongMediaCompressor.MissingAudioStreamException error = org.junit.jupiter.api.Assertions
+                .assertThrows(SongMediaCompressor.MissingAudioStreamException.class,
+                        () -> compressor.compress(
+                                tempDir, preset, source, tempDir.resolve("out.part")));
+        assertTrue(error.getMessage().contains("源文件没有音频流"));
+        assertTrue(error.getMessage().contains("silent.mp4"));
+    }
+
+    private static boolean ffmpegAvailable() {
+        try {
+            return new ProcessBuilder("ffmpeg", "-version")
+                    .redirectErrorStream(true)
+                    .start()
+                    .waitFor() == 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @Test
     void installedShanaPresetsLoadWhenAvailable() {
         Path directory = Path.of("C:/Tools/ShanaEncoder/presets");
         Assumptions.assumeTrue(Files.isDirectory(directory));

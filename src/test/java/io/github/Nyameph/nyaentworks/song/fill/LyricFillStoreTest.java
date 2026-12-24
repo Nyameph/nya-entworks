@@ -76,6 +76,30 @@ public class LyricFillStoreTest {
         assertEquals(1, line.needCount());
     }
 
+    /** 旧库里 `+`（SynthV 音节分割符）曾被当作 HANZI；读取时按延音归 DASH，原词仍保留 `+`。 */
+    @Test
+    public void read_normalizesLegacyPlusToDash() {
+        String oldTracks = "[{\"trackIndex\":0,\"trackName\":\"填词\",\"notes\":["
+                + "{\"onset\":100,\"duration\":100,\"lyrics\":\"甲\",\"slotType\":\"HANZI\"},"
+                + "{\"onset\":200,\"duration\":100,\"lyrics\":\"+\",\"slotType\":\"HANZI\"}]}]";
+        List<FillTrack> tracks = LyricFillStore.readTracks(oldTracks);
+        FillNote plus = tracks.getFirst().notes().get(1);
+        assertEquals("+", plus.lyrics());
+        assertEquals(SlotType.DASH, plus.slotType());
+        assertFalse(plus.glottal());
+
+        String oldLines = "[{\"slots\":["
+                + "{\"trackIndex\":0,\"noteIndex\":0,\"original\":\"甲\",\"slotType\":\"HANZI\"},"
+                + "{\"trackIndex\":0,\"noteIndex\":1,\"original\":\"+\",\"slotType\":\"HANZI\"}"
+                + "],\"originalText\":\"甲+\",\"needCount\":2,\"startOnset\":100}]";
+        FillLine line = LyricFillStore.readLines(oldLines).getFirst();
+        assertEquals("+", line.slots().get(1).original());
+        assertEquals(SlotType.DASH, line.slots().get(1).slotType());
+        assertFalse(line.slots().get(1).glottal());
+        assertEquals("甲", line.originalText());
+        assertEquals(1, line.needCount());
+    }
+
     /** 旧库里 `cl` 曾被当作 ENGLISH；读取时按 0 同口径归成 ZERO，原词仍是 cl，不计需填字数。 */
     @Test
     public void read_normalizesLegacyClToZero() {

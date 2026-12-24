@@ -4,8 +4,9 @@ package io.github.Nyameph.nyaentworks.song.fill;
  * 歌词槽位类型（填词工具设计 2.4）。判定只看 note 的 {@code lyrics} 取值：
  *
  * <ul>
- *   <li>{@code "-"} → {@link #DASH} 延音（上一个字拉长），不占新字、不可填；解析时
- *       {@code '-} 等撇号前缀写法也归一成它；
+ *   <li>{@code "-"} / {@code "+"} → {@link #DASH} 延音（上一个字拉长）与 SynthV 音节分割符，
+ *       不占新字、不可填；解析时 {@code '-} 等撇号前缀写法也归一成它；
+ *       {@code +} 保留原记号供回填模板文本写回；
  *   <li>{@code "br"} → {@link #BREATH} 呼吸控制，不计入歌词、不可填；
  *   <li>{@code "0"} / {@code "cl"} → {@link #ZERO} 静音占位 / 喉塞音占位，不计入歌词、
  *       不可自动填写（{@code cl} 2026-12-20 追加，和 {@code 0} 同一业务口径）；

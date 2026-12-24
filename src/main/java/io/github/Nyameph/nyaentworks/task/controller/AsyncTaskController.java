@@ -50,7 +50,13 @@ public class AsyncTaskController {
         return ApiResult.ok(taskService.rerun(id));
     }
 
-    @Operation(summary = "删除一条任务记录。运行中/排队中的不能删")
+    @Operation(summary = "中断正在运行的任务；中断后可重新执行或删除")
+    @PostMapping("/{id}/interrupt")
+    public ApiResult<Long> interrupt(@PathVariable Long id) {
+        return ApiResult.ok(taskService.interrupt(id));
+    }
+
+    @Operation(summary = "删除一条任务记录。排队中的会取消执行，运行中的不能删")
     @DeleteMapping("/{id}")
     public ApiResult<Integer> delete(@PathVariable Long id) {
         return ApiResult.ok(taskService.delete(id));
